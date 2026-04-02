@@ -1,0 +1,95 @@
+Bootstrap: docker-archive
+From: mrtrix_fs_uv.tar
+
+%files
+    # Source (Host)                           # Destination (Container)
+    preprocessing.sh                          /opt/pipeline/
+    crop_dwi_to_mask_bbox.py                  /opt/pipeline/
+    tracking_from_labels.sh                   /opt/pipeline/
+    epoch=015-val_loss=val_loss=0.6512.ckpt   /opt/pipeline/checkpoints/model.ckpt
+    bundleparc/                               /opt/
+    bundle_qa.py                              /opt/bundle_visualization/
+    tract_qa.py                               /opt/bundle_visualization/
+    compile_qa_pdf.py                         /opt/bundle_visualization/
+    pyproject_viz.toml                        /opt/bundle_visualization/pyproject.toml
+
+%environment
+    export DEBIAN_FRONTEND=noninteractive
+    export MRTRIX3_HOME=/opt/mrtrix3
+    export FSLDIR=/opt/fsl/fsl_install_dir
+    export FSLOUTPUTTYPE=NIFTI_GZ
+    export VIRTUAL_ENV=/opt/venvs/scil_env/.venv
+    export TMPDIR=/tmp
+    export MRTRIX_TMPFILE_DIR=/tmp
+    # Ensure uv-managed Python lives somewhere world-executable
+    export XDG_DATA_HOME=/opt/uv-data
+    
+    # Unified Path (Assuming uv is at /opt/uv from your Docker build)
+    export PATH="/opt/mrtrix3/bin:/opt/fsl/fsl_install_dir/bin:/opt/uv:/opt/venvs/scil_env/.venv/bin:${PATH}"
+
+%post
+    export DEBIAN_FRONTEND=noninteractive
+    # Ensure uv is in the path for the build process
+    export PATH="/opt/uv:${PATH}"
+    # Ensure venvs/interpreters are runnable by non-root users
+    umask 022
+    export XDG_DATA_HOME=/opt/uv-data
+    mkdir -p /opt/uv-data
+    chmod -R a+rX /opt/uv-data
+
+    # 1. Setup scil_env (Python 3.12)
+    # We create the venv here as it's specific to the pipeline logic
+    #mkdir -p /opt/venvs/scil_env
+    #cd /opt/venvs/scil_env
+    #uv python install 3.12
+    #uv venv --python 3.12
+    # Use the absolute path to pip for installation
+    #./.venv/bin/python -m pip install --upgrade pip nibabel
+
+    # 2. BundleParc (Python 3.11)
+    cd /opt/bundleparc
+    ls
+    chmod -R 755 /opt/bundleparc
+    rm -rf /opt/bundleparc/.venv
+    uv python install 3.11
+    uv sync --python 3.11
+    # Ensure critical deps are installed in the venv (fails build if missing)
+    test -x /opt/bundleparc/.venv/bin/python
+    #/opt/bundleparc/.venv/bin/python -m pip install --upgrade pip
+    #/opt/bundleparc/.venv/bin/python -m pip install scilpy
+    #/opt/bundleparc/.venv/bin/python -c "import scilpy" >/dev/null
+    chmod -R a+rX /opt/bundleparc/.venv
+
+    chmod -R 775 /opt/bundle_visualization
+    chmod -R 775 /opt/bundleparc
+    chmod -R 775 /opt/pipeline
+
+
+    # 3. Bundle Viz (Python 3.12)
+    cd /opt/bundle_visualization
+    chmod +x bundle_qa.py tract_qa.py compile_qa_pdf.py
+    rm -rf /opt/bundle_visualization/.venv
+    uv sync --python 3.12
+    chmod -R a+rX /opt/bundle_visualization/.venv
+
+    # 4. Finalize Permissions for Pipeline Scripts
+    chmod +x /opt/pipeline/preprocessing.sh \
+             /opt/pipeline/crop_dwi_to_mask_bbox.py \
+             /opt/pipeline/tracking_from_labels.sh
+
+%runscript
+    exec /opt/pipeline/preprocessing.sh "$@"
+
+%help
+    This container extends the mrtrix_fs_uv base with specific pipeline scripts.
+
+    Usage:
+        singularity run \
+          -B /path/to/input:/INPUT \
+          -B /path/to/output:/OUTPUT \
+          -B /tmp:/tmp \
+          brainstemseg.sif [--preprocess] [--inference] [--QA] [--tracking] \
+                           [--tract_qa] [--nb_pts N] [--keep_biggest_blob]
+
+    /INPUT must contain exactly one .nii.gz, one .bval, and one .bvec file.
+    All outputs are written to /OUTPUT.

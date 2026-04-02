@@ -1,0 +1,5 @@
+mrtrix_fs_uv.tar
+test_dir/
+test_dir_2/
+epoch=015-val_loss=val_loss=0.6512.ckpt
+__pycache__/
